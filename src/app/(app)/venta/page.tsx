@@ -1,14 +1,7 @@
 import { VentaForm } from "./VentaForm";
-import { formatFecha, getDashboardData } from "@/lib/data";
-import {
-  type Venta,
-  type VentaTipo,
-  labelUnidad,
-  labelVentaTipo,
-  money,
-  num,
-  todayISO,
-} from "@/lib/domain";
+import { VentaList } from "./VentaList";
+import { getDashboardData } from "@/lib/data";
+import { type VentaTipo, todayISO } from "@/lib/domain";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export default async function VentaPage() {
@@ -54,37 +47,9 @@ export default async function VentaPage() {
         {data.ventas.length === 0 ? (
           <p className="text-sm text-[#6b7268]">Todavía no hay ventas registradas.</p>
         ) : (
-          <div className="divide-y divide-[#e4e2d8]">
-            {data.ventas.map((v) => (
-              <div key={v.id} className="py-2.5 flex items-center justify-between gap-3 text-sm">
-                <div className="min-w-0">
-                  <div className="font-medium">
-                    {labelVentaTipo(v.tipo)} · {num(v.cantidad)} {labelUnidad(v.unidad)}
-                  </div>
-                  <div className="text-xs text-[#6b7268]">
-                    {formatFecha(v.fecha)}
-                    {v.cliente ? ` · ${v.cliente}` : ""}
-                    {v.costo_envio > 0 ? ` · envío ${money(v.costo_envio)}` : ""}
-                    {v.venta_items?.length ? ` · ${detalleItems(v)}` : ""}
-                  </div>
-                </div>
-                <div className="text-right shrink-0">
-                  <div className="font-semibold">{money(v.total)}</div>
-                  <div className="text-xs text-[#2f6b3c]">+{money(v.ganancia)}</div>
-                  <div className="text-[11px] text-[#6b7268]">costo {money(v.costo_total)}</div>
-                </div>
-              </div>
-            ))}
-          </div>
+          <VentaList ventas={data.ventas} />
         )}
       </section>
     </div>
   );
-}
-
-function detalleItems(venta: Venta): string {
-  const nombres: Record<string, string> = { choclo: "choclos", rallado: "bandejas", zapallo: "kg zapallo" };
-  return (venta.venta_items ?? [])
-    .map((i) => `${num(i.cantidad_base, 0)} ${nombres[i.producto] ?? i.producto}`)
-    .join(" + ");
 }

@@ -328,34 +328,96 @@ export async function deleteProduccion(_prev: ActionState, formData: FormData): 
   return { ok: true };
 }
 
-export async function createVenta(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  const { supabase, user } = await requireUser();
+type VentaItemInput = {
+  producto: "choclo" | "rallado" | "zapallo";
+  cantidad_base: number;
+  costo_unitario: number;
+  costo_linea: number;
+};
+
+type VentaInput = {
+  seasonId: string;
+  fecha: string;
+  tipo: VentaTipo;
+  cantidad: number;
+  unidad: VentaUnidad;
+  precioUnitario: number;
+  cliente: string | null;
+  costoEnvio: number;
+  comboBandejas: number;
+  comboZapalloKg: number;
+  comboChoclos: number;
+  comboChoclosUnidad: ChocloUnidad;
+};
+
+function parseVentaForm(formData: FormData): { error: string } | { input: VentaInput } {
   const seasonId = text(formData.get("season_id"));
   const fecha = text(formData.get("fecha")) || todayISO();
   const tipo = text(formData.get("tipo")) as VentaTipo;
   const cantidad = toNumber(formData.get("cantidad"));
-  const unidad = text(formData.get("unidad")) as VentaUnidad;
+  const unidad = (text(formData.get("unidad")) || "unidad") as VentaUnidad;
   const precioUnitario = toNumber(formData.get("precio_unitario"));
   const cliente = text(formData.get("cliente")) || null;
   const costoEnvio = toNumber(formData.get("costo_envio")) || 0;
+  const comboBandejas = toNumber(formData.get("combo_bandejas")) || 0;
+  const comboZapalloKg = toNumber(formData.get("combo_zapallo_kg")) || 0;
+  const comboChoclos = toNumber(formData.get("combo_choclos")) || 0;
+  const comboChoclosUnidad = (text(formData.get("combo_choclos_unidad")) || "unidad") as ChocloUnidad;
 
   if (!seasonId) return { error: "No hay temporada activa." };
   if (!["entero", "rallado", "combo"].includes(tipo)) return { error: "Tipo de venta inválido." };
   if (!(cantidad > 0)) return { error: "La cantidad debe ser mayor a cero." };
   if (!(precioUnitario >= 0)) return { error: "El precio debe ser mayor o igual a cero." };
   if (!(costoEnvio >= 0)) return { error: "El costo de envío no puede ser negativo." };
+  if (comboBandejas < 0 || comboZapalloKg < 0 || comboChoclos < 0) {
+    return { error: "Los componentes del combo no pueden ser negativos." };
+  }
 
-  const data = await getDashboardData(supabase, seasonId);
-  const { costoChocloUnitario, costoZapalloKg, costoBandejaFinal } = data.derived;
-  const items: { producto: "choclo" | "rallado" | "zapallo"; cantidad_base: number; costo_unitario: number; costo_linea: number }[] = [];
+  return {
+    input: {
+      seasonId,
+      fecha,
+      tipo,
+      cantidad,
+      unidad,
+      precioUnitario,
+      cliente,
+      costoEnvio,
+      comboBandejas,
+      comboZapalloKg,
+      comboChoclos,
+      comboChoclosUnidad,
+    },
+  };
+}
 
-  if (tipo === "entero") {
-    if (!["unidad", "docena", "centena"].includes(unidad)) {
+type CostosVenta = {
+  costoChocloUnitario: number;
+  costoZapalloKg: number;
+  costoBandejaFinal: number;
+};
+
+type StockVenta = {
+  choclo: number;
+  rallado: number;
+  zapallo: number;
+};
+
+function buildVentaItems(
+  input: VentaInput,
+  costos: CostosVenta,
+  stock: StockVenta,
+): { error: string } | { items: VentaItemInput[]; ventaUnidad: VentaUnidad } {
+  const { costoChocloUnitario, costoZapalloKg, costoBandejaFinal } = costos;
+  const items: VentaItemInput[] = [];
+
+  if (input.tipo === "entero") {
+    if (!["unidad", "docena", "centena"].includes(input.unidad)) {
       return { error: "Elegí unidad, docena o centena." };
     }
-    const base = choclosABase(cantidad, unidad as ChocloUnidad);
-    if (data.derived.stockChoclos < base) {
-      return { error: `Stock insuficiente: hay ${data.derived.stockChoclos} choclos enteros.` };
+    const base = choclosABase(input.cantidad, input.unidad as ChocloUnidad);
+    if (base > stock.choclo + 0.01) {
+      return { error: `Stock insuficiente: hay ${round(stock.choclo, 2)} choclos enteros.` };
     }
     items.push({
       producto: "choclo",
@@ -363,10 +425,10 @@ export async function createVenta(_prev: ActionState, formData: FormData): Promi
       costo_unitario: round(costoChocloUnitario, 4),
       costo_linea: round(base * costoChocloUnitario),
     });
-  } else if (tipo === "rallado") {
-    const base = round(cantidad);
-    if (data.derived.stockBandejas < base) {
-      return { error: `Stock insuficiente: hay ${data.derived.stockBandejas} bandejas ralladas.` };
+  } else if (input.tipo === "rallado") {
+    const base = round(input.cantidad);
+    if (base > stock.rallado + 0.01) {
+      return { error: `Stock insuficiente: hay ${round(stock.rallado, 2)} bandejas ralladas.` };
     }
     items.push({
       producto: "rallado",
@@ -376,17 +438,16 @@ export async function createVenta(_prev: ActionState, formData: FormData): Promi
     });
   } else {
     // Combo humitero: contenido variable. Se cargan cantidades TOTALES de componentes.
-    const bandejas = toNumber(formData.get("combo_bandejas")) || 0;
-    const zapalloKg = toNumber(formData.get("combo_zapallo_kg")) || 0;
-    const choclosCantidad = toNumber(formData.get("combo_choclos")) || 0;
-    const choclosUnidad = (text(formData.get("combo_choclos_unidad")) || "unidad") as ChocloUnidad;
+    const bandejas = input.comboBandejas;
+    const zapalloKg = input.comboZapalloKg;
+    const choclosCantidad = input.comboChoclos;
 
     if (bandejas + zapalloKg + choclosCantidad <= 0) {
       return { error: "Cargá al menos un componente del combo." };
     }
     if (bandejas > 0) {
-      if (data.derived.stockBandejas < bandejas) {
-        return { error: `Stock insuficiente de rallado: hay ${data.derived.stockBandejas} bandejas.` };
+      if (bandejas > stock.rallado + 0.01) {
+        return { error: `Stock insuficiente de rallado: hay ${round(stock.rallado, 2)} bandejas.` };
       }
       items.push({
         producto: "rallado",
@@ -396,8 +457,8 @@ export async function createVenta(_prev: ActionState, formData: FormData): Promi
       });
     }
     if (zapalloKg > 0) {
-      if (data.derived.stockZapalloKg < zapalloKg) {
-        return { error: `Stock insuficiente de zapallo: hay ${data.derived.stockZapalloKg} kg.` };
+      if (zapalloKg > stock.zapallo + 0.01) {
+        return { error: `Stock insuficiente de zapallo: hay ${round(stock.zapallo, 2)} kg.` };
       }
       items.push({
         producto: "zapallo",
@@ -407,9 +468,12 @@ export async function createVenta(_prev: ActionState, formData: FormData): Promi
       });
     }
     if (choclosCantidad > 0) {
-      const base = choclosABase(choclosCantidad, choclosUnidad);
-      if (data.derived.stockChoclos < base) {
-        return { error: `Stock insuficiente de choclo entero: hay ${data.derived.stockChoclos}.` };
+      if (!["unidad", "docena", "centena"].includes(input.comboChoclosUnidad)) {
+        return { error: "Unidad inválida para choclo del combo." };
+      }
+      const base = choclosABase(choclosCantidad, input.comboChoclosUnidad);
+      if (base > stock.choclo + 0.01) {
+        return { error: `Stock insuficiente de choclo entero: hay ${round(stock.choclo, 2)}.` };
       }
       items.push({
         producto: "choclo",
@@ -420,24 +484,51 @@ export async function createVenta(_prev: ActionState, formData: FormData): Promi
     }
   }
 
-  const total = round(cantidad * precioUnitario);
-  const costoTotal = round(sumCost(items) + costoEnvio);
-  const ventaUnidad: VentaUnidad = tipo === "entero" ? (unidad as ChocloUnidad) : tipo === "rallado" ? "bandeja" : "combo";
+  const ventaUnidad: VentaUnidad =
+    input.tipo === "entero" ? (input.unidad as ChocloUnidad) : input.tipo === "rallado" ? "bandeja" : "combo";
+  return { items, ventaUnidad };
+}
+
+export async function createVenta(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const { supabase, user } = await requireUser();
+  const parsed = parseVentaForm(formData);
+  if ("error" in parsed) return { error: parsed.error };
+  const { input } = parsed;
+
+  const data = await getDashboardData(supabase, input.seasonId);
+  const built = buildVentaItems(
+    input,
+    {
+      costoChocloUnitario: data.derived.costoChocloUnitario,
+      costoZapalloKg: data.derived.costoZapalloKg,
+      costoBandejaFinal: data.derived.costoBandejaFinal,
+    },
+    {
+      choclo: data.derived.stockChoclos,
+      rallado: data.derived.stockBandejas,
+      zapallo: data.derived.stockZapalloKg,
+    },
+  );
+  if ("error" in built) return { error: built.error };
+  const { items, ventaUnidad } = built;
+
+  const total = round(input.cantidad * input.precioUnitario);
+  const costoTotal = round(sumCost(items) + input.costoEnvio);
 
   const { data: inserted, error: ventaError } = await supabase
     .from("ventas")
     .insert({
-      season_id: seasonId,
-      fecha,
-      tipo,
-      cantidad,
+      season_id: input.seasonId,
+      fecha: input.fecha,
+      tipo: input.tipo,
+      cantidad: input.cantidad,
       unidad: ventaUnidad,
-      cliente,
-      precio_unitario: precioUnitario,
+      cliente: input.cliente,
+      precio_unitario: input.precioUnitario,
       total,
       costo_total: costoTotal,
       ganancia: round(total - costoTotal),
-      costo_envio: round(costoEnvio),
+      costo_envio: round(input.costoEnvio),
       created_by: user.id,
     })
     .select("id")
@@ -459,8 +550,125 @@ export async function createVenta(_prev: ActionState, formData: FormData): Promi
   return { ok: true };
 }
 
+export async function updateVenta(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const { supabase } = await requireUser();
+  const id = text(formData.get("id"));
+  const parsed = parseVentaForm(formData);
+  if ("error" in parsed) return { error: parsed.error };
+  const { input } = parsed;
+  if (!id) return { error: "Venta inválida." };
+
+  const data = await getDashboardData(supabase, input.seasonId);
+  const original = data.ventas.find((v) => v.id === id);
+  if (!original) return { error: "La venta ya no existe." };
+
+  const oldItems = original.venta_items ?? [];
+  // Al editar, los insumos de la propia venta vuelven al stock disponible.
+  const stock: StockVenta = {
+    choclo: data.derived.stockChoclos + sumProducto(oldItems, "choclo"),
+    rallado: data.derived.stockBandejas + sumProducto(oldItems, "rallado"),
+    zapallo: data.derived.stockZapalloKg + sumProducto(oldItems, "zapallo"),
+  };
+
+  const built = buildVentaItems(
+    input,
+    {
+      costoChocloUnitario: data.derived.costoChocloUnitario,
+      costoZapalloKg: data.derived.costoZapalloKg,
+      costoBandejaFinal: data.derived.costoBandejaFinal,
+    },
+    stock,
+  );
+  if ("error" in built) return { error: built.error };
+  const { items, ventaUnidad } = built;
+
+  const total = round(input.cantidad * input.precioUnitario);
+  const costoTotal = round(sumCost(items) + input.costoEnvio);
+  const ventaFields = {
+    fecha: input.fecha,
+    tipo: input.tipo,
+    cantidad: input.cantidad,
+    unidad: ventaUnidad,
+    cliente: input.cliente,
+    precio_unitario: input.precioUnitario,
+    total,
+    costo_total: costoTotal,
+    ganancia: round(total - costoTotal),
+    costo_envio: round(input.costoEnvio),
+  };
+
+  const { error: updateError } = await supabase
+    .from("ventas")
+    .update(ventaFields)
+    .eq("id", id)
+    .eq("season_id", input.seasonId);
+  if (updateError) return { error: `No se pudo actualizar: ${updateError.message}` };
+
+  const oldVentaFields = {
+    fecha: original.fecha,
+    tipo: original.tipo,
+    cantidad: original.cantidad,
+    unidad: original.unidad,
+    cliente: original.cliente,
+    precio_unitario: original.precio_unitario,
+    total: original.total,
+    costo_total: original.costo_total,
+    ganancia: original.ganancia,
+    costo_envio: original.costo_envio,
+  };
+
+  const { error: deleteItemsError } = await supabase.from("venta_items").delete().eq("venta_id", id);
+  if (deleteItemsError) {
+    await supabase.from("ventas").update(oldVentaFields).eq("id", id);
+    return { error: `No se pudo actualizar el detalle: ${deleteItemsError.message}` };
+  }
+
+  if (items.length > 0) {
+    const { error: itemsError } = await supabase.from("venta_items").insert(
+      items.map((item) => ({ ...item, venta_id: id })),
+    );
+    if (itemsError) {
+      if (oldItems.length > 0) {
+        await supabase.from("venta_items").insert(
+          oldItems.map((item) => ({
+            venta_id: id,
+            producto: item.producto,
+            cantidad_base: item.cantidad_base,
+            costo_unitario: item.costo_unitario,
+            costo_linea: item.costo_linea,
+          })),
+        );
+      }
+      await supabase.from("ventas").update(oldVentaFields).eq("id", id);
+      return { error: `No se pudo guardar el detalle: ${itemsError.message}` };
+    }
+  }
+
+  revalidatePath("/");
+  revalidatePath("/venta");
+  return { ok: true };
+}
+
+export async function deleteVenta(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const { supabase } = await requireUser();
+  const id = text(formData.get("id"));
+  const seasonId = text(formData.get("season_id"));
+  if (!id || !seasonId) return { error: "Venta inválida." };
+
+  const { error } = await supabase.from("ventas").delete().eq("id", id).eq("season_id", seasonId);
+  if (error) return { error: `No se pudo eliminar: ${error.message}` };
+
+  revalidatePath("/");
+  revalidatePath("/venta");
+  return { ok: true };
+}
+
 function sumCost(items: { costo_linea: number }[]): number {
   return items.reduce((acc, i) => acc + i.costo_linea, 0);
+}
+
+function sumProducto(items: VentaItemInput[], producto: VentaItemInput["producto"]): number {
+  return items.filter((i) => i.producto === producto).reduce((acc, i) => acc + i.cantidad_base, 0);
 }
 
 export async function createUser(_prev: ActionState, formData: FormData): Promise<ActionState> {
