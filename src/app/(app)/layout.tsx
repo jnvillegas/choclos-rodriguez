@@ -21,9 +21,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const seasonName = (activeSeason as { name?: string } | null)?.name ?? null;
 
   return (
-    <div className="min-h-full md:pl-60">
+    <div className="min-h-screen bg-[#f7f6f1]">
       <AppNav userName={userName} seasonName={seasonName} />
-      <main className="mx-auto max-w-4xl px-4 py-5 md:py-8 pb-24 md:pb-10">{children}</main>
+      <div className="md:pl-60">
+        <main className="mx-auto w-full max-w-6xl px-4 py-5 pb-24 md:px-8 md:py-8 md:pb-10">
+          {children}
+        </main>
+      </div>
     </div>
   );
 }
