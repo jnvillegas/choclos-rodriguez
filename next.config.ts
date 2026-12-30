@@ -1,9 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
-  cacheComponents: true,
-  partialPrefetching: true,
+  // Dynamic auth + live DB reads on every request for the MVP; no prerender/cache shell needed.
+  cacheComponents: false,
   turbopack: {
     rules: {
       "*.css": {
