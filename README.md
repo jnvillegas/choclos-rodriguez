@@ -10,7 +10,7 @@ Aplicación web para registrar ingreso de materia prima, producción de rallado 
 ## Puesta en marcha
 
 1. Crear un proyecto en [Supabase](https://supabase.com).
-2. En **SQL Editor → New query**, pegar y ejecutar todo el contenido de `supabase/migrations/20261229000000_init.sql` (debe terminar con *Success. No rows returned*).
+2. En **SQL Editor → New query**, pegar y ejecutar en orden los archivos de `supabase/migrations/`: primero `20261229000000_init.sql` y después `20261230000000_grants.sql` (cada uno debe terminar con *Success. No rows returned*). Si ya tenías la base creada y ves `permission denied for table ...`, ejecutá solo el de grants.
 3. En **Project Settings → API Keys → Publishable and secret API keys**, copiar las claves, y copiar `.env.local.example` a `.env.local` completando:
 
    - `NEXT_PUBLIC_SUPABASE_URL`: Project URL (`https://xxxx.supabase.co`).
