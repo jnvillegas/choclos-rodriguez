@@ -54,8 +54,19 @@ export async function logout() {
   redirect("/login");
 }
 
-export async function createIngreso(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  const { supabase, user } = await requireUser();
+type IngresoInput = {
+  seasonId: string;
+  fecha: string;
+  producto: "choclo" | "zapallo";
+  unidad: "unidad" | "docena" | "centena" | "kg";
+  cantidad: number;
+  precioUnitario: number;
+  cantidadBase: number;
+  costoTotal: number;
+  costoUnitarioBase: number;
+};
+
+function parseIngresoForm(formData: FormData): { error: string } | { input: IngresoInput } {
   const seasonId = text(formData.get("season_id"));
   const fecha = text(formData.get("fecha")) || todayISO();
   const producto = text(formData.get("producto")) as "choclo" | "zapallo";
@@ -77,16 +88,27 @@ export async function createIngreso(_prev: ActionState, formData: FormData): Pro
   const costoTotal = round(cantidad * precioUnitario);
   const costoUnitarioBase = round(costoTotal / cantidadBase, 4);
 
+  return {
+    input: { seasonId, fecha, producto, unidad, cantidad, precioUnitario, cantidadBase, costoTotal, costoUnitarioBase },
+  };
+}
+
+export async function createIngreso(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const { supabase, user } = await requireUser();
+  const parsed = parseIngresoForm(formData);
+  if ("error" in parsed) return { error: parsed.error };
+  const { input } = parsed;
+
   const { error } = await supabase.from("ingresos").insert({
-    season_id: seasonId,
-    fecha,
-    producto,
-    cantidad,
-    unidad,
-    cantidad_base: cantidadBase,
-    precio_unitario: precioUnitario,
-    costo_total: costoTotal,
-    costo_unitario_base: costoUnitarioBase,
+    season_id: input.seasonId,
+    fecha: input.fecha,
+    producto: input.producto,
+    unidad: input.unidad,
+    cantidad: input.cantidad,
+    cantidad_base: input.cantidadBase,
+    precio_unitario: input.precioUnitario,
+    costo_total: input.costoTotal,
+    costo_unitario_base: input.costoUnitarioBase,
     created_by: user.id,
   });
 
@@ -96,8 +118,88 @@ export async function createIngreso(_prev: ActionState, formData: FormData): Pro
   return { ok: true };
 }
 
-export async function createProduccion(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  const { supabase, user } = await requireUser();
+export async function updateIngreso(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const { supabase } = await requireUser();
+  const id = text(formData.get("id"));
+  const parsed = parseIngresoForm(formData);
+  if ("error" in parsed) return { error: parsed.error };
+  const { input } = parsed;
+  if (!id) return { error: "Ingreso inválido." };
+
+  const data = await getDashboardData(supabase, input.seasonId);
+  const original = data.ingresos.find((i) => i.id === id);
+  if (!original) return { error: "El ingreso ya no existe." };
+
+  if (input.producto === "choclo") {
+    const disponible = data.derived.stockChoclos + (original.producto === "choclo" ? original.cantidad_base : 0);
+    if (input.cantidadBase > disponible + 0.01) {
+      return { error: `Stock insuficiente: como máximo podés cargar ${round(disponible, 2)} choclos (el resto ya se usó o vendió).` };
+    }
+  } else {
+    const disponible = data.derived.stockZapalloKg + (original.producto === "zapallo" ? original.cantidad_base : 0);
+    if (input.cantidadBase > disponible + 0.01) {
+      return { error: `Stock insuficiente: como máximo podés cargar ${round(disponible, 2)} kg de zapallo (el resto ya se usó o vendió).` };
+    }
+  }
+
+  const { error } = await supabase
+    .from("ingresos")
+    .update({
+      fecha: input.fecha,
+      producto: input.producto,
+      unidad: input.unidad,
+      cantidad: input.cantidad,
+      cantidad_base: input.cantidadBase,
+      precio_unitario: input.precioUnitario,
+      costo_total: input.costoTotal,
+      costo_unitario_base: input.costoUnitarioBase,
+    })
+    .eq("id", id)
+    .eq("season_id", input.seasonId);
+
+  if (error) return { error: `No se pudo actualizar: ${error.message}` };
+  revalidatePath("/");
+  revalidatePath("/ingreso");
+  return { ok: true };
+}
+
+export async function deleteIngreso(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const { supabase } = await requireUser();
+  const id = text(formData.get("id"));
+  const seasonId = text(formData.get("season_id"));
+  if (!id || !seasonId) return { error: "Ingreso inválido." };
+
+  const data = await getDashboardData(supabase, seasonId);
+  const original = data.ingresos.find((i) => i.id === id);
+  if (!original) return { ok: true };
+
+  if (original.producto === "choclo") {
+    if (original.cantidad_base > data.derived.stockChoclos + 0.01) {
+      return {
+        error: `No se puede eliminar: de estos choclos ya se usaron o vendieron. Stock actual: ${round(data.derived.stockChoclos, 2)}.`,
+      };
+    }
+  } else if (original.cantidad_base > data.derived.stockZapalloKg + 0.01) {
+    return {
+      error: `No se puede eliminar: de este zapallo ya se vendió. Stock actual: ${round(data.derived.stockZapalloKg, 2)} kg.`,
+    };
+  }
+
+  const { error } = await supabase.from("ingresos").delete().eq("id", id).eq("season_id", seasonId);
+  if (error) return { error: `No se pudo eliminar: ${error.message}` };
+  revalidatePath("/");
+  revalidatePath("/ingreso");
+  return { ok: true };
+}
+
+type ProduccionInput = {
+  seasonId: string;
+  fecha: string;
+  choclosUsados: number;
+  bandejasObtenidas: number;
+};
+
+function parseProduccionForm(formData: FormData): { error: string } | { input: ProduccionInput } {
   const seasonId = text(formData.get("season_id"));
   const fecha = text(formData.get("fecha")) || todayISO();
   const choclosUsados = Math.round(toNumber(formData.get("choclos_usados")));
@@ -107,23 +209,38 @@ export async function createProduccion(_prev: ActionState, formData: FormData): 
   if (!(choclosUsados > 0) || !(bandejasObtenidas > 0)) {
     return { error: "Ingresá choclos usados y bandejas obtenidas mayores a cero." };
   }
+  return { input: { seasonId, fecha, choclosUsados, bandejasObtenidas } };
+}
 
-  const data = await getDashboardData(supabase, seasonId);
-  if (data.derived.stockChoclos < choclosUsados) {
+function ralladoVendidoEn(ventas: { venta_items: { producto: string; cantidad_base: number }[] | null }[]): number {
+  return ventas
+    .flatMap((v) => v.venta_items ?? [])
+    .filter((i) => i.producto === "rallado")
+    .reduce((acc, i) => acc + i.cantidad_base, 0);
+}
+
+export async function createProduccion(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const { supabase, user } = await requireUser();
+  const parsed = parseProduccionForm(formData);
+  if ("error" in parsed) return { error: parsed.error };
+  const { input } = parsed;
+
+  const data = await getDashboardData(supabase, input.seasonId);
+  if (data.derived.stockChoclos + 0.01 < input.choclosUsados) {
     return {
       error: `Stock insuficiente: hay ${data.derived.stockChoclos} choclos enteros disponibles.`,
     };
   }
 
   const costoChocloUnitario = round(data.derived.costoChocloUnitario, 4);
-  const costoMateriaPrima = round(choclosUsados * costoChocloUnitario);
-  const costoPorBandeja = round(costoMateriaPrima / bandejasObtenidas, 4);
+  const costoMateriaPrima = round(input.choclosUsados * costoChocloUnitario);
+  const costoPorBandeja = round(costoMateriaPrima / input.bandejasObtenidas, 4);
 
   const { error } = await supabase.from("producciones").insert({
-    season_id: seasonId,
-    fecha,
-    choclos_usados: choclosUsados,
-    bandejas_obtenidas: bandejasObtenidas,
+    season_id: input.seasonId,
+    fecha: input.fecha,
+    choclos_usados: input.choclosUsados,
+    bandejas_obtenidas: input.bandejasObtenidas,
     costo_choclo_unitario: costoChocloUnitario,
     costo_materia_prima: costoMateriaPrima,
     costo_por_bandeja: costoPorBandeja,
@@ -131,6 +248,81 @@ export async function createProduccion(_prev: ActionState, formData: FormData): 
   });
 
   if (error) return { error: `No se pudo guardar: ${error.message}` };
+  revalidatePath("/");
+  revalidatePath("/produccion");
+  return { ok: true };
+}
+
+export async function updateProduccion(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const { supabase } = await requireUser();
+  const id = text(formData.get("id"));
+  const parsed = parseProduccionForm(formData);
+  if ("error" in parsed) return { error: parsed.error };
+  const { input } = parsed;
+  if (!id) return { error: "Producción inválida." };
+
+  const data = await getDashboardData(supabase, input.seasonId);
+  const original = data.producciones.find((p) => p.id === id);
+  if (!original) return { error: "La producción ya no existe." };
+
+  const choclosDisponibles = data.derived.stockChoclos + original.choclos_usados;
+  if (input.choclosUsados > choclosDisponibles + 0.01) {
+    return {
+      error: `Stock insuficiente: como máximo podés usar ${round(choclosDisponibles, 0)} choclos enteros.`,
+    };
+  }
+
+  const otrasBandejas = data.derived.totalBandejasProducidas - original.bandejas_obtenidas;
+  const vendidas = ralladoVendidoEn(data.ventas);
+  if (otrasBandejas + input.bandejasObtenidas + 0.01 < vendidas) {
+    return {
+      error: `No se puede reducir: ya se vendieron ${round(vendidas, 2)} bandejas ralladas en la temporada.`,
+    };
+  }
+
+  const costoChocloUnitario = round(data.derived.costoChocloUnitario, 4);
+  const costoMateriaPrima = round(input.choclosUsados * costoChocloUnitario);
+  const costoPorBandeja = round(costoMateriaPrima / input.bandejasObtenidas, 4);
+
+  const { error } = await supabase
+    .from("producciones")
+    .update({
+      fecha: input.fecha,
+      choclos_usados: input.choclosUsados,
+      bandejas_obtenidas: input.bandejasObtenidas,
+      costo_choclo_unitario: costoChocloUnitario,
+      costo_materia_prima: costoMateriaPrima,
+      costo_por_bandeja: costoPorBandeja,
+    })
+    .eq("id", id)
+    .eq("season_id", input.seasonId);
+
+  if (error) return { error: `No se pudo actualizar: ${error.message}` };
+  revalidatePath("/");
+  revalidatePath("/produccion");
+  return { ok: true };
+}
+
+export async function deleteProduccion(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const { supabase } = await requireUser();
+  const id = text(formData.get("id"));
+  const seasonId = text(formData.get("season_id"));
+  if (!id || !seasonId) return { error: "Producción inválida." };
+
+  const data = await getDashboardData(supabase, seasonId);
+  const original = data.producciones.find((p) => p.id === id);
+  if (!original) return { ok: true };
+
+  const otrasBandejas = data.derived.totalBandejasProducidas - original.bandejas_obtenidas;
+  const vendidas = ralladoVendidoEn(data.ventas);
+  if (otrasBandejas + 0.01 < vendidas) {
+    return {
+      error: `No se puede eliminar: ya se vendieron ${round(vendidas, 2)} bandejas ralladas de la temporada.`,
+    };
+  }
+
+  const { error } = await supabase.from("producciones").delete().eq("id", id).eq("season_id", seasonId);
+  if (error) return { error: `No se pudo eliminar: ${error.message}` };
   revalidatePath("/");
   revalidatePath("/produccion");
   return { ok: true };

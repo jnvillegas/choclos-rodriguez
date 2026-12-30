@@ -1,6 +1,7 @@
 import { IngresoForm } from "./IngresoForm";
-import { formatFecha, getDashboardData } from "@/lib/data";
-import { money, num, todayISO } from "@/lib/domain";
+import { IngresoList } from "./IngresoList";
+import { getDashboardData } from "@/lib/data";
+import { todayISO } from "@/lib/domain";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export default async function IngresoPage() {
@@ -37,22 +38,7 @@ export default async function IngresoPage() {
         {data.ingresos.length === 0 ? (
           <p className="text-sm text-[#6b7268]">Todavía no hay ingresos registrados.</p>
         ) : (
-          <div className="divide-y divide-[#e4e2d8]">
-            {data.ingresos.map((i) => (
-              <div key={i.id} className="py-2.5 flex items-center justify-between gap-3 text-sm">
-                <div className="min-w-0">
-                  <div className="font-medium">
-                    {i.producto === "choclo" ? "Choclo" : "Zapallo"} · {num(i.cantidad)} {i.unidad}
-                    {i.producto === "choclo" ? ` (${num(i.cantidad_base, 0)} u.)` : ""}
-                  </div>
-                  <div className="text-xs text-[#6b7268]">
-                    {formatFecha(i.fecha)} · {money(i.precio_unitario)} / {i.unidad}
-                  </div>
-                </div>
-                <div className="font-semibold shrink-0">{money(i.costo_total)}</div>
-              </div>
-            ))}
-          </div>
+          <IngresoList ingresos={data.ingresos} />
         )}
       </section>
     </div>

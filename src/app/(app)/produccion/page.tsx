@@ -1,6 +1,7 @@
 import { ProduccionForm } from "./ProduccionForm";
-import { formatFecha, getDashboardData } from "@/lib/data";
-import { money, num, todayISO } from "@/lib/domain";
+import { ProduccionList } from "./ProduccionList";
+import { getDashboardData } from "@/lib/data";
+import { num, todayISO } from "@/lib/domain";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export default async function ProduccionPage() {
@@ -59,24 +60,7 @@ export default async function ProduccionPage() {
         {data.producciones.length === 0 ? (
           <p className="text-sm text-[#6b7268]">Todavía no hay producciones registradas.</p>
         ) : (
-          <div className="divide-y divide-[#e4e2d8]">
-            {data.producciones.map((p) => (
-              <div key={p.id} className="py-2.5 flex items-center justify-between gap-3 text-sm">
-                <div className="min-w-0">
-                  <div className="font-medium">
-                    {num(p.choclos_usados, 0)} choclos → {num(p.bandejas_obtenidas, 0)} bandejas
-                  </div>
-                  <div className="text-xs text-[#6b7268]">
-                    {formatFecha(p.fecha)} · {num((p.bandejas_obtenidas / p.choclos_usados) * 100, 1)} kg / 100 choclos
-                  </div>
-                </div>
-                <div className="text-right shrink-0">
-                  <div className="font-semibold">{money(p.costo_materia_prima)}</div>
-                  <div className="text-xs text-[#6b7268]">{money(p.costo_por_bandeja)} / bandeja</div>
-                </div>
-              </div>
-            ))}
-          </div>
+          <ProduccionList producciones={data.producciones} />
         )}
       </section>
     </div>
